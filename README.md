@@ -1,4 +1,4 @@
-# AetherSound AI — Instrumental Music Generator
+# CADENCE - AI MUSIC GENERATION PLATFORM
 
 A full-stack generative AI instrumental music studio built with **React + Vite + Tailwind CSS**, **FastAPI + Gunicorn**, **SQLite3**, **Groq Cloud**, **Hugging Face MusicGen** (with an **Algorithmic MIDI Composition Engine** fallback), **Sentence-Transformers (`all-MiniLM-L6-v2`)**, **FAISS**, and **ChromaDB**.
 
