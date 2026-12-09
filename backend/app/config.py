@@ -108,9 +108,11 @@ class Settings:
         ).strip()
         self.db_pool_min: int = max(1, int(os.getenv("DB_POOL_MIN", "2")))
         self.db_pool_max: int = max(self.db_pool_min, int(os.getenv("DB_POOL_MAX", "16")))
-        self.ai_queue_workers: int = max(1, int(os.getenv("AI_QUEUE_WORKERS", "4")))
+        default_workers = "2" if self.low_memory_mode else "4"
+        default_stem_conc = "1" if self.low_memory_mode else "2"
+        self.ai_queue_workers: int = max(1, int(os.getenv("AI_QUEUE_WORKERS", default_workers)))
         self.max_concurrent_stem_jobs: int = max(
-            1, int(os.getenv("MAX_CONCURRENT_STEM_JOBS", "2"))
+            1, int(os.getenv("MAX_CONCURRENT_STEM_JOBS", default_stem_conc))
         )
         self.job_max_attempts: int = max(1, int(os.getenv("JOB_MAX_ATTEMPTS", "3")))
         self.job_queue_max_size: int = max(10, int(os.getenv("JOB_QUEUE_MAX_SIZE", "120")))

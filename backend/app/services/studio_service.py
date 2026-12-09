@@ -334,79 +334,104 @@ class StudioService:
     ) -> List[Tuple[str, Path]]:
         """
         Real DSP Harmonic-Percussive Source Separation + Multi-Band Soft Masking
-        producing clean, phase-coherent stereo WAV stems.
+        producing clean, phase-coherent stereo WAV stems with low memory footprint.
         """
+        import gc
+
         seg = _load_audio_segment(source_path).set_channels(2)
         sr = seg.frame_rate
         raw = np.array(seg.get_array_of_samples(), dtype=np.float32).reshape((-1, 2))
         max_val = float(1 << (8 * seg.sample_width - 1))
         stereo = raw / max_val  # (N, 2)
+        n_samples = stereo.shape[0]
+        del seg, raw
 
-        nperseg = 2048
-        noverlap = 1536
-        freqs, _, Z_l = signal.stft(stereo[:, 0], fs=sr, nperseg=nperseg, noverlap=noverlap)
-        _, _, Z_r = signal.stft(stereo[:, 1], fs=sr, nperseg=nperseg, noverlap=noverlap)
+        nperseg = 1024 if self.settings.low_memory_mode else 2048
+        noverlap = 512 if self.settings.low_memory_mode else 1536
+        freqs, _, Z_l_raw = signal.stft(stereo[:, 0], fs=sr, nperseg=nperseg, noverlap=noverlap)
+        _, _, Z_r_raw = signal.stft(stereo[:, 1], fs=sr, nperseg=nperseg, noverlap=noverlap)
+        Z_l = Z_l_raw.astype(np.complex64, copy=False)
+        Z_r = Z_r_raw.astype(np.complex64, copy=False)
+        del Z_l_raw, Z_r_raw
 
-        mag = 0.5 * (np.abs(Z_l) + np.abs(Z_r))
+        mag = (0.5 * (np.abs(Z_l) + np.abs(Z_r))).astype(np.float32, copy=False)
 
         # HPSS median filtering across time (harmonic) and frequency (percussive)
-        H_spec = ndimage.median_filter(mag, size=(1, 17))
-        P_spec = ndimage.median_filter(mag, size=(17, 1))
-        eps = 1e-8
-        denom = H_spec**2 + P_spec**2 + eps
-        mask_harm = (H_spec**2) / denom
-        mask_perc = (P_spec**2) / denom
+        H_spec = ndimage.median_filter(mag, size=(1, 17)).astype(np.float32, copy=False)
+        P_spec = ndimage.median_filter(mag, size=(17, 1)).astype(np.float32, copy=False)
+        del mag
+        eps = np.float32(1e-8)
+        H_sq = H_spec * H_spec
+        P_sq = P_spec * P_spec
+        del H_spec, P_spec
+        denom = H_sq + P_sq + eps
+        mask_harm = (H_sq / denom).astype(np.float32, copy=False)
+        mask_perc = (P_sq / denom).astype(np.float32, copy=False)
+        del H_sq, P_sq, denom
 
-        f = freqs[:, None]
-        n_samples = stereo.shape[0]
+        f = freqs.astype(np.float32)[:, None]
         if mode == "vocals_instrumental":
             # Mid-center vocal formant band weighted by L/R phase similarity, exact sample alignment
             lr_diff = np.abs(Z_l - Z_r)
             lr_sum = np.abs(Z_l) + np.abs(Z_r) + eps
-            center_sim = np.clip(1.0 - (lr_diff / lr_sum), 0.0, 1.0)
+            center_sim = np.clip(1.0 - (lr_diff / lr_sum), 0.0, 1.0).astype(np.float32, copy=False)
             w_vocal = (
                 mask_harm
                 * center_sim
-                * np.clip((f - 220.0) / 140.0, 0.0, 1.0)
-                * np.clip((3800.0 - f) / 800.0, 0.0, 1.0)
+                * np.clip((f - 220.0) / 140.0, 0.0, 1.0).astype(np.float32)
+                * np.clip((3800.0 - f) / 800.0, 0.0, 1.0).astype(np.float32)
             )
-            Z_mid = 0.5 * (Z_l + Z_r)
+            Z_mid = np.float32(0.5) * (Z_l + Z_r)
+            del Z_l, Z_r, mask_harm, mask_perc, lr_diff, lr_sum, center_sim
             _, v_mid = signal.istft(Z_mid * w_vocal, fs=sr, nperseg=nperseg, noverlap=noverlap)
+            del Z_mid, w_vocal
             if len(v_mid) < n_samples:
                 v_mid = np.pad(v_mid, (0, n_samples - len(v_mid)))
             v_mid = v_mid[:n_samples]
             voc_arr = np.column_stack([v_mid, v_mid]).astype(np.float32)
-            inst_arr = (stereo - (voc_arr * 0.85)).astype(np.float32)
+            del v_mid
+            inst_arr = (stereo - (voc_arr * np.float32(0.85))).astype(np.float32)
+            del stereo
             voc_path = stem_dir / "vocals.wav"
             inst_path = stem_dir / "instrumental.wav"
             write_wav_file(voc_path, np.clip(voc_arr, -1.0, 1.0), sample_rate=sr)
             write_wav_file(inst_path, np.clip(inst_arr, -1.0, 1.0), sample_rate=sr)
+            del voc_arr, inst_arr
+            gc.collect()
             return [("Vocals", voc_path), ("Instrumental", inst_path)]
 
-        # Frequency band weights (soft cosine transitions)
-        w_bass = np.clip((260.0 - f) / 100.0, 0.0, 1.0)
-        w_guitar = np.clip((f - 200.0) / 120.0, 0.0, 1.0) * np.clip((1800.0 - f) / 400.0, 0.0, 1.0)
-        w_piano = np.clip((f - 180.0) / 120.0, 0.0, 1.0) * np.clip((5500.0 - f) / 1000.0, 0.0, 1.0) * 0.72
-        w_other = np.clip((f - 1600.0) / 600.0, 0.0, 1.0)
+        del stereo
 
-        stem_masks = {
-            "Drums": mask_perc * np.clip((f - 45.0) / 30.0, 0.25, 1.0),
-            "Bass": mask_harm * w_bass,
-            "Guitar": mask_harm * w_guitar * 0.65,
-            "Piano": mask_harm * w_piano,
-            "Other": (mask_harm * w_other) + (mask_perc * 0.08),
-        }
+        # Compute and write one stem at a time in float32 to keep peak RAM minimal on 512MB hosts
+        def _build_stem_mask(stem_name: str) -> np.ndarray:
+            if stem_name == "Drums":
+                return (mask_perc * np.clip((f - 45.0) / 30.0, 0.25, 1.0)).astype(np.float32, copy=False)
+            if stem_name == "Bass":
+                return (mask_harm * np.clip((260.0 - f) / 100.0, 0.0, 1.0)).astype(np.float32, copy=False)
+            if stem_name == "Guitar":
+                w_g = np.clip((f - 200.0) / 120.0, 0.0, 1.0) * np.clip((1800.0 - f) / 400.0, 0.0, 1.0)
+                return (mask_harm * w_g * np.float32(0.65)).astype(np.float32, copy=False)
+            if stem_name == "Piano":
+                w_p = np.clip((f - 180.0) / 120.0, 0.0, 1.0) * np.clip((5500.0 - f) / 1000.0, 0.0, 1.0)
+                return (mask_harm * w_p * np.float32(0.72)).astype(np.float32, copy=False)
+            w_o = np.clip((f - 1600.0) / 600.0, 0.0, 1.0)
+            return ((mask_harm * w_o) + (mask_perc * np.float32(0.08))).astype(np.float32, copy=False)
 
         outputs: List[Tuple[str, Path]] = []
-        n_samples = stereo.shape[0]
-        for stem_name, m in stem_masks.items():
+        for stem_name in ("Drums", "Bass", "Guitar", "Piano", "Other"):
+            m = _build_stem_mask(stem_name)
             _, y_l = signal.istft(Z_l * m, fs=sr, nperseg=nperseg, noverlap=noverlap)
             _, y_r = signal.istft(Z_r * m, fs=sr, nperseg=nperseg, noverlap=noverlap)
+            del m
             stem_stereo = np.stack([y_l[:n_samples], y_r[:n_samples]], axis=-1).astype(np.float32)
+            del y_l, y_r
             out_path = stem_dir / f"{stem_name.lower()}.wav"
             write_wav_file(out_path, stem_stereo, sample_rate=sr)
+            del stem_stereo
             outputs.append((stem_name, out_path))
 
+        del Z_l, Z_r, mask_harm, mask_perc
+        gc.collect()
         return outputs
 
     def get_stem_file(self, track_id: int, stem_name: str) -> Path:

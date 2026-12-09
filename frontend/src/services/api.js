@@ -11,6 +11,10 @@ function buildUrl(path) {
   ) {
     return path;
   }
+  // Keep frontend public assets (e.g. /landing/*, /cadence-logo.png) on the frontend origin
+  if (path.startsWith('/') && !path.startsWith('/api/') && path !== '/api') {
+    return path;
+  }
   return `${API_BASE}${path}`;
 }
 
