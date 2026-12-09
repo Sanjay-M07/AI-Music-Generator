@@ -19,3 +19,5 @@ soundfile>=0.12.1
 demucs>=4.0.1
 edge-tts>=7.0.0
 pyttsx3>=2.90
+audioop-lts
+
