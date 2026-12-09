@@ -133,3 +133,4 @@ Frontend runs at `http://localhost:5173` and proxies `/api/*` requests to `http:
 
 - **Frontend (Vercel)**: Import `AI-MUSIC-GENERATOR/frontend` into Vercel (`frontend/vercel.json` is preconfigured). Set `VITE_API_BASE_URL` to your deployed backend URL.
 - **Backend (Render / Railway / Docker)**: Use `render.yaml`, `backend/Dockerfile`, or `backend/Procfile` with Gunicorn + UvicornWorker and attach a persistent disk for SQLite, `generated_music/`, `chroma_db/`, and `faiss_index/`. Set `CORS_ORIGINS` to include your Vercel domain.
+git
