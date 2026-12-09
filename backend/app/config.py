@@ -28,7 +28,7 @@ class Settings:
 
         raw_origins = os.getenv(
             "CORS_ORIGINS",
-            "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000",
+            "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,https://ai-music-generator-zeta-three.vercel.app",
         )
         self.cors_origins: List[str] = [
             o.strip() for o in raw_origins.split(",") if o.strip()
