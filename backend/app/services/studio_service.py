@@ -258,6 +258,9 @@ class StudioService:
         self, source_path: Path, stem_dir: Path, mode: str = "stems"
     ) -> Tuple[str, List[Tuple[str, Path]]]:
         """Run Meta Demucs (htdemucs_6s) if model weights are available locally or downloadable."""
+        if self.settings.low_memory_mode:
+            logger.info("Low-memory mode active; using lightweight Spectral HPSS stem separation.")
+            return "", []
         try:
             import torch
             import soundfile as sf

@@ -4,7 +4,7 @@ services:
     runtime: python
     rootDir: backend
     buildCommand: pip install -r requirements.txt
-    startCommand: gunicorn -k uvicorn.workers.UvicornWorker -w 4 -b 0.0.0.0:$PORT --timeout 180 main:app
+    startCommand: gunicorn -k uvicorn.workers.UvicornWorker -w 1 -b 0.0.0.0:$PORT --timeout 180 main:app
     healthCheckPath: /api/health
     disk:
       name: aethersound-persistent-data
@@ -13,6 +13,8 @@ services:
     envVars:
       - key: APP_ENV
         value: production
+      - key: LOW_MEMORY_MODE
+        value: "true"
       - key: DB_POOL_MIN
         value: "4"
       - key: DB_POOL_MAX

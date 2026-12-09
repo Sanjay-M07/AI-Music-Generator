@@ -297,6 +297,11 @@ class VectorRecommendationService:
         """Pre-load the SentenceTransformer model in a background daemon thread."""
         if self._warmup_started or self.embedder.is_ready:
             return
+        if self.settings.low_memory_mode:
+            with self._lock:
+                self._warmup_started = True
+                self.embedder._ensure_model()
+            return
         with self._lock:
             if self._warmup_started or self.embedder.is_ready:
                 return

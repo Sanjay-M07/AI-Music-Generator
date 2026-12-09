@@ -660,7 +660,7 @@ class AITaskQueueManager:
         track_id = int(payload["track_id"])
         nonce = str(payload.get("nonce") or "")
         self._update_job(job_id, progress=35, stage="Rendering mood-matched cover artwork...")
-        get_cover_art_service().generate_and_save_cover(track_id, nonce=nonce)
+        get_cover_art_service().generate_and_save_cover(track_id, variation_seed=nonce or None)
         updated = fetch_track_by_id(track_id)
         if updated:
             get_cache_service().invalidate_user(updated.get("user_id") or user_id)

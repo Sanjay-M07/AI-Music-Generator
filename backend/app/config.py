@@ -61,6 +61,16 @@ class Settings:
         self.allow_local_embedding_fallback: bool = (
             os.getenv("ALLOW_LOCAL_EMBEDDING_FALLBACK", "true").lower() == "true"
         )
+        raw_low_mem = os.getenv("LOW_MEMORY_MODE", "").strip().lower()
+        if raw_low_mem in ("true", "1", "yes"):
+            self.low_memory_mode: bool = True
+        elif raw_low_mem in ("false", "0", "no"):
+            self.low_memory_mode = False
+        else:
+            self.low_memory_mode = (
+                os.getenv("RENDER", "").strip().lower() == "true"
+                or bool(os.getenv("RENDER_SERVICE_ID", "").strip())
+            )
 
         self.firebase_project_id: str = os.getenv(
             "FIREBASE_PROJECT_ID", "ai-music-generator-4361a"

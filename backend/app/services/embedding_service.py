@@ -57,6 +57,13 @@ class EmbeddingService:
                 return self._model
             if self._load_error is not None:
                 return None
+            if self.settings.low_memory_mode:
+                self._backend_used = "local_lexical_projection"
+                self._load_error = "low_memory_mode"
+                logger.info(
+                    "Low-memory mode active; using zero-overhead local lexical semantic projection for embeddings."
+                )
+                return None
             try:
                 import os
                 from pathlib import Path
