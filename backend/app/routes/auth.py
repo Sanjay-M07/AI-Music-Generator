@@ -23,10 +23,18 @@ from app.services.auth_service import (
     require_user,
     serialize_user,
 )
+from app.services.cover_art_service import detect_image_format
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
-_ALLOWED_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+_ALLOWED_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".jfif"}
+_MIME_TO_EXT = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/jpg": ".jpg",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+}
 _MAX_AVATAR_BYTES = 5 * 1024 * 1024
 
 
@@ -121,13 +129,6 @@ async def upload_avatar(
     user: Dict[str, Any] = Depends(require_user),
 ) -> Dict[str, Any]:
     settings = get_settings()
-    ext = Path(file.filename or "").suffix.lower()
-    if ext not in _ALLOWED_IMAGE_EXTS:
-        raise HTTPException(
-            status_code=400,
-            detail="Unsupported image format. Please upload PNG, JPG, WEBP, or GIF.",
-        )
-
     content = await file.read()
     if not content or len(content) > _MAX_AVATAR_BYTES:
         raise HTTPException(
@@ -135,6 +136,22 @@ async def upload_avatar(
             detail="Image must be non-empty and under 5 MB.",
         )
 
+    detected = detect_image_format(content)
+    ext = Path(file.filename or "").suffix.lower()
+    if ext not in _ALLOWED_IMAGE_EXTS:
+        ext = (detected[0] if detected else "") or _MIME_TO_EXT.get(
+            (file.content_type or "").lower(), ""
+        )
+    elif ext == ".jfif":
+        ext = ".jpg"
+
+    if ext not in _ALLOWED_IMAGE_EXTS or (detected is None and not (file.content_type or "").startswith("image/")):
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported image format. Please upload PNG, JPG, WEBP, or GIF.",
+        )
+
+    settings.avatars_dir.mkdir(parents=True, exist_ok=True)
     filename = f"avatar_{user['id']}_{uuid.uuid4().hex[:8]}{ext}"
     dest = settings.avatars_dir / filename
     dest.write_bytes(content)
@@ -174,4 +191,10 @@ def get_avatar(filename: str) -> FileResponse:
     path = settings.avatars_dir / safe_name
     if not path.exists() or not path.is_file():
         raise HTTPException(status_code=404, detail="Avatar not found")
-    return FileResponse(path=str(path))
+    return FileResponse(
+        path=str(path),
+        headers={
+            "Access-Control-Allow-Origin": "*",
+            "Cache-Control": "public, max-age=3600",
+        },
+    )

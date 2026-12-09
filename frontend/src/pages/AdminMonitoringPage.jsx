@@ -28,6 +28,7 @@ export default function AdminMonitoringPage() {
   const [jobs, setJobs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [forbidden, setForbidden] = useState(false);
   const [actionMsg, setActionMsg] = useState('');
   const [newNodeUrl, setNewNodeUrl] = useState('');
   const [updatingStrategy, setUpdatingStrategy] = useState(false);
@@ -41,7 +42,11 @@ export default function AdminMonitoringPage() {
       if (mRes?.data) setMetrics(mRes.data);
       if (jRes?.data?.jobs) setJobs(jRes.data.jobs);
       setError('');
+      setForbidden(false);
     } catch (err) {
+      if (err?.status === 403 || err?.status === 401) {
+        setForbidden(true);
+      }
       setError(err.message || 'Unable to load system monitoring telemetry.');
     } finally {
       setLoading(false);
@@ -50,11 +55,12 @@ export default function AdminMonitoringPage() {
 
   useEffect(() => {
     void loadSnapshot();
+    if (forbidden) return undefined;
     const timer = setInterval(() => {
       void loadSnapshot();
     }, 3000);
     return () => clearInterval(timer);
-  }, [loadSnapshot]);
+  }, [loadSnapshot, forbidden]);
 
   const handleStrategyChange = async (strategy) => {
     setUpdatingStrategy(true);

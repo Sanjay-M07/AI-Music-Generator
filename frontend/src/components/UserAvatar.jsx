@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { api } from '../services/api';
 
 export const AVATAR_PRESETS = {
@@ -11,6 +11,11 @@ export const AVATAR_PRESETS = {
 export default function UserAvatar({ user, size = 'sm', className = '' }) {
   const initial = (user?.username || 'C').trim().charAt(0).toUpperCase();
   const avatarUrl = user?.avatar_url || '';
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [avatarUrl]);
 
   const sizeClass =
     size === 'lg'
@@ -19,12 +24,13 @@ export default function UserAvatar({ user, size = 'sm', className = '' }) {
       ? 'h-12 w-12 text-base'
       : 'h-8 w-8 text-xs';
 
-  if (avatarUrl && !avatarUrl.startsWith('preset:')) {
+  if (avatarUrl && !avatarUrl.startsWith('preset:') && !imgFailed) {
     return (
       <img
         src={api.getAvatarUrl(avatarUrl)}
         alt={user?.username || 'User avatar'}
         referrerPolicy="no-referrer"
+        onError={() => setImgFailed(true)}
         className={`${sizeClass} rounded-full object-cover border border-[var(--cadence-border-accent)] bg-[var(--cadence-card-soft)] ${className}`}
       />
     );

@@ -15,7 +15,10 @@ import AtmosphericBackground from '../components/AtmosphericBackground';
 import CadenceLogoBadge from '../components/CadenceLogoBadge';
 import { api } from '../services/api';
 import { firebaseAuth, trackFirebaseEvent } from '../services/firebase';
-import { syncUserProfileToFirestore } from '../services/firestoreSync';
+import {
+  loadUserProfileFromFirestore,
+  syncUserProfileToFirestore,
+} from '../services/firestoreSync';
 
 function mapFirebaseAuthError(err) {
   const code = err?.code || '';
@@ -52,7 +55,13 @@ function mapFirebaseAuthError(err) {
   }
 }
 
-export default function AuthPage({ onAuthenticated, onBack, theme = 'dark', onToggleTheme }) {
+export default function AuthPage({
+  onAuthenticated,
+  onBack,
+  theme = 'dark',
+  onToggleTheme,
+  initialNotice = '',
+}) {
   const [authMethod, setAuthMethod] = useState('firebase'); // 'firebase' | 'legacy'
   const [mode, setMode] = useState('login'); // 'login' | 'register'
   const [displayName, setDisplayName] = useState('');
@@ -62,24 +71,41 @@ export default function AuthPage({ onAuthenticated, onBack, theme = 'dark', onTo
   const [submitting, setSubmitting] = useState(false);
   const [googleBusy, setGoogleBusy] = useState(false);
   const [error, setError] = useState('');
-  const [infoMsg, setInfoMsg] = useState('');
+  const [infoMsg, setInfoMsg] = useState(initialNotice || '');
+
+  useEffect(() => {
+    if (initialNotice) setInfoMsg(initialNotice);
+  }, [initialNotice]);
 
   const completeFirebaseSignIn = async (fbUser, explicitName = '') => {
     const idToken = await fbUser.getIdToken();
     const resolvedName = (explicitName || fbUser.displayName || '').trim();
     let backendUser = null;
-    try {
+    const bridgeCall = async () => {
       const res = await api.loginWithFirebase(
         idToken,
         resolvedName,
         fbUser.photoURL || ''
       );
-      backendUser = res?.data?.user || null;
+      return res?.data?.user || null;
+    };
+    try {
+      backendUser = await bridgeCall();
     } catch {
-      // Allow Firebase + Firestore session even if local backend bridge is temporarily offline
+      await new Promise((r) => setTimeout(r, 1500));
+      try {
+        backendUser = await bridgeCall();
+      } catch {
+        // api.js will auto-bridge via refreshBackendSessionFromFirebase on protected calls
+      }
     }
 
-    syncUserProfileToFirestore(fbUser, backendUser).catch(() => {});
+    let fsProfile = null;
+    try {
+      fsProfile = await loadUserProfileFromFirestore(fbUser.uid);
+    } catch {
+      fsProfile = null;
+    }
 
     const providerId =
       fbUser.providerData?.[0]?.providerId || backendUser?.auth_provider || 'firebase';
@@ -87,14 +113,18 @@ export default function AuthPage({ onAuthenticated, onBack, theme = 'dark', onTo
       ...(backendUser || {}),
       id: backendUser?.id ?? fbUser.uid,
       firebaseUid: fbUser.uid,
-      email: fbUser.email || backendUser?.email || '',
+      email: fbUser.email || backendUser?.email || fsProfile?.email || '',
       username:
         backendUser?.username ||
+        fsProfile?.username ||
         resolvedName ||
         (fbUser.email ? fbUser.email.split('@')[0] : 'Creator'),
-      avatar_url: backendUser?.avatar_url || fbUser.photoURL || '',
+      avatar_url:
+        backendUser?.avatar_url || fsProfile?.avatar_url || fbUser.photoURL || '',
       auth_provider: providerId,
     };
+
+    syncUserProfileToFirestore(fbUser, mergedUser).catch(() => {});
 
     trackFirebaseEvent('login', { method: providerId });
     onAuthenticated(mergedUser);

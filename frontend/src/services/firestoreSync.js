@@ -43,7 +43,7 @@ export async function syncUserProfileToFirestore(fbUser, backendUser = null, pre
     ).slice(0, 64),
     email: String(fbUser.email || backendUser?.email || existing?.email || '').slice(0, 254),
     avatar_url: String(
-      backendUser?.avatar_url || fbUser.photoURL || existing?.avatar_url || ''
+      backendUser?.avatar_url || existing?.avatar_url || fbUser.photoURL || ''
     ).slice(0, 1024),
     auth_provider: String(
       fbUser.providerData?.[0]?.providerId ||

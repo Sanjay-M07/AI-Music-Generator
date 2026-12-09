@@ -13,6 +13,7 @@ import {
   User,
 } from 'lucide-react';
 import { GENRES, INSTRUMENTS, MOODS } from '../constants/musicOptions';
+import { updateProfile } from 'firebase/auth';
 import { api } from '../services/api';
 import { firebaseAuth } from '../services/firebase';
 import {
@@ -110,6 +111,9 @@ export default function ProfilePage({
     setProfileSaving(true);
     try {
       const res = await api.updateProfile({ username: cleaned });
+      if (firebaseAuth.currentUser) {
+        updateProfile(firebaseAuth.currentUser, { displayName: cleaned }).catch(() => {});
+      }
       if (res?.data?.user) {
         syncMergedUser(res.data.user);
         setProfileMsg('Username updated.');

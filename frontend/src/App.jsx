@@ -30,6 +30,7 @@ import {
 } from './services/firebase';
 import {
   deleteTrackFromFirestore,
+  loadUserProfileFromFirestore,
   subscribeToFirestoreLibrary,
   syncLibraryTracksToFirestore,
   syncTrackToFirestore,
@@ -109,6 +110,7 @@ export default function App() {
   const [authChecking, setAuthChecking] = useState(true);
   const [user, setUser] = useState(null);
   const [authOpen, setAuthOpen] = useState(false);
+  const [authNotice, setAuthNotice] = useState('');
   const [pendingTab, setPendingTab] = useState(() => getTabFromLocation());
 
   const [activeTab, setActiveTab] = useState(() => getTabFromLocation());
@@ -253,26 +255,71 @@ export default function App() {
   }, [user, activeTab]);
 
   useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onRefreshed = (evt) => {
+      const fresh = evt?.detail;
+      if (!fresh) return;
+      setUser((prev) => ({
+        ...(prev || {}),
+        ...fresh,
+        firebaseUid: prev?.firebaseUid || fresh.firebase_uid || null,
+        email: prev?.email || fresh.email || '',
+      }));
+    };
+    const onExpired = (evt) => {
+      setUser(null);
+      setAuthNotice(
+        typeof evt?.detail === 'string' && evt.detail
+          ? evt.detail
+          : 'Your session expired. Please sign in again.'
+      );
+      setAuthOpen(true);
+    };
+    window.addEventListener('cadence:user-refreshed', onRefreshed);
+    window.addEventListener('cadence:auth-expired', onExpired);
+    return () => {
+      window.removeEventListener('cadence:user-refreshed', onRefreshed);
+      window.removeEventListener('cadence:auth-expired', onExpired);
+    };
+  }, []);
+
+  useEffect(() => {
     let mounted = true;
     const unsubscribe = onAuthStateChanged(firebaseAuth, async (fbUser) => {
       if (!mounted) return;
       if (fbUser) {
-        if (userRef.current?.firebaseUid === fbUser.uid) {
+        if (userRef.current?.firebaseUid === fbUser.uid && getStoredToken()) {
           setAuthChecking(false);
           return;
         }
         try {
           let backendUser = null;
-          try {
+          const tryBridge = async () => {
             const idToken = await fbUser.getIdToken();
             const res = await api.loginWithFirebase(
               idToken,
               fbUser.displayName || '',
               fbUser.photoURL || ''
             );
-            backendUser = res?.data?.user || null;
+            return res?.data?.user || null;
+          };
+          try {
+            backendUser = await tryBridge();
           } catch {
-            // Keep Firebase session active even if backend bridge is unavailable
+            // Retry once after short delay in case Render was cold-starting
+            await new Promise((r) => setTimeout(r, 1500));
+            try {
+              if (mounted) backendUser = await tryBridge();
+            } catch {
+              // Keep Firebase session active; api.js will auto-bridge on next request
+            }
+          }
+
+          let fsProfile = null;
+          try {
+            fsProfile = await loadUserProfileFromFirestore(fbUser.uid);
+          } catch {
+            fsProfile = null;
           }
 
           if (!mounted) return;
@@ -284,15 +331,21 @@ export default function App() {
             ...(backendUser || {}),
             id: backendUser?.id ?? fbUser.uid,
             firebaseUid: fbUser.uid,
-            email: fbUser.email || backendUser?.email || '',
+            email: fbUser.email || backendUser?.email || fsProfile?.email || '',
             username:
               backendUser?.username ||
+              fsProfile?.username ||
               fbUser.displayName ||
               (fbUser.email ? fbUser.email.split('@')[0] : 'Creator'),
-            avatar_url: backendUser?.avatar_url || fbUser.photoURL || '',
+            avatar_url:
+              backendUser?.avatar_url ||
+              fsProfile?.avatar_url ||
+              fbUser.photoURL ||
+              '',
             auth_provider: providerId,
           };
           syncUserProfileToFirestore(fbUser, mergedUser).catch(() => {});
+          setAuthNotice('');
           setUser(mergedUser);
         } finally {
           if (mounted) setAuthChecking(false);
@@ -937,10 +990,15 @@ export default function App() {
               >
                 <AuthPage
                   theme={theme}
+                  initialNotice={authNotice}
                   onToggleTheme={handleToggleTheme}
-                  onAuthenticated={handleAuthenticated}
+                  onAuthenticated={(u) => {
+                    setAuthNotice('');
+                    handleAuthenticated(u);
+                  }}
                   onBack={() => {
                     triggerSubtleWave(-1);
+                    setAuthNotice('');
                     setAuthOpen(false);
                   }}
                 />

@@ -1,5 +1,8 @@
+import { firebaseAuth } from './firebase';
+
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 const TOKEN_KEY = 'ns_auth_token';
+let firebaseBridgePromise = null;
 
 function buildUrl(path) {
   if (!path) return '';
@@ -35,21 +38,93 @@ export function setStoredToken(token) {
   }
 }
 
+export async function refreshBackendSessionFromFirebase(forceRefreshIdToken = false) {
+  const fbUser = firebaseAuth?.currentUser;
+  if (!fbUser) return '';
+
+  if (!firebaseBridgePromise) {
+    firebaseBridgePromise = (async () => {
+      try {
+        const idToken = await fbUser.getIdToken(forceRefreshIdToken);
+        const res = await fetch(buildUrl('/api/auth/firebase'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id_token: idToken,
+            display_name: fbUser.displayName || null,
+            photo_url: fbUser.photoURL || null,
+          }),
+        });
+        const payload = await res.json().catch(() => null);
+        const nextToken = payload?.data?.token || '';
+        if (res.ok && nextToken) {
+          setStoredToken(nextToken);
+          if (typeof window !== 'undefined' && payload?.data?.user) {
+            window.dispatchEvent(
+              new CustomEvent('cadence:user-refreshed', { detail: payload.data.user })
+            );
+          }
+          return nextToken;
+        }
+        return '';
+      } catch {
+        return '';
+      } finally {
+        firebaseBridgePromise = null;
+      }
+    })();
+  }
+  return firebaseBridgePromise;
+}
+
+function isAuthBootstrapPath(path) {
+  return (
+    path.startsWith('/api/auth/login') ||
+    path.startsWith('/api/auth/register') ||
+    path.startsWith('/api/auth/firebase')
+  );
+}
+
 async function request(path, options = {}) {
   const url = buildUrl(path);
-  const token = getStoredToken();
+  let token = getStoredToken();
+
+  // If Firebase is signed in locally without a backend token (e.g. cold-start miss), bridge first
+  if (!token && !isAuthBootstrapPath(path) && firebaseAuth?.currentUser) {
+    token = await refreshBackendSessionFromFirebase(false);
+  }
+
   const isFormData = options.body instanceof FormData;
-
-  const headers = {
+  const buildHeaders = (activeToken) => ({
     ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(activeToken ? { Authorization: `Bearer ${activeToken}` } : {}),
     ...(options.headers || {}),
-  };
-
-  const res = await fetch(url, {
-    ...options,
-    headers,
   });
+
+  const { _retriedAuth, ...fetchOptions } = options;
+  let res = await fetch(url, {
+    ...fetchOptions,
+    headers: buildHeaders(token),
+  });
+
+  if (res.status === 401 && !_retriedAuth && !isAuthBootstrapPath(path)) {
+    const recoveredToken = await refreshBackendSessionFromFirebase(true);
+    if (recoveredToken) {
+      res = await fetch(url, {
+        ...fetchOptions,
+        headers: buildHeaders(recoveredToken),
+      });
+    } else if (!firebaseAuth?.currentUser && token) {
+      setStoredToken('');
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('cadence:auth-expired', {
+            detail: 'Your session expired after a server restart. Please sign in again.',
+          })
+        );
+      }
+    }
+  }
 
   let payload = null;
   try {

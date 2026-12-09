@@ -151,7 +151,7 @@ def verify_firebase_id_token(id_token: str) -> Dict[str, Any]:
 
     url = f"https://identitytoolkit.googleapis.com/v1/accounts:lookup?key={settings.firebase_web_api_key}"
     try:
-        resp = httpx.post(url, json={"idToken": id_token}, timeout=8.0)
+        resp = httpx.post(url, json={"idToken": id_token}, timeout=15.0)
     except httpx.HTTPError as exc:
         raise HTTPException(
             status_code=502,
